@@ -1,0 +1,206 @@
+#!/bin/bash
+
+############################################
+##    Key   Radio   channel   selector    ##
+## v3.07f | April 12 2026  by NL13716 for ##
+## Stichitng   repeater    Bergen op Zoom ##
+############################################
+
+##### Configuration
+     txstart=145.6000   ## TX frequency in MHz for channel 00 | format: xxx.xxxx
+     rxstart=145.0000   ## RX frequency in MHz for channel 00 | format: xxx.xxxx
+     freqstep=0.0125    ## Frequency step in MHz              | format: x.xxxx
+     a0gpio=12          ## GPIO for A0
+     a1gpio=16          ## GPIO for A1
+     a2gpio=20          ## GPIO for A2
+     a3gpio=21          ## GPIO for A3
+     lowstate="LOW  "   ## Text to display for low state
+     highstate="HIGH "  ## Text to display for high state
+     defaultchannel=0   ## Sets the default channel
+
+##### Functions
+available_channels() {
+    echo ""
+    echo "Available channels:"
+    echo ""
+     channels=16
+  for ((i=0; i<channels; i++))
+   do tx=$(awk -v start=$txstart -v freqstep=$freqstep -v i=$i \
+         'BEGIN { printf "%.4f", start + freqstep*i }'); rx=$(awk -v start=$rxstart -v freqstep=$freqstep -v i=$i \
+         'BEGIN { printf "%.4f", start + freqstep*i }'); printf "Channel %02d | TX: %s RX: %s\n" "$i" "$tx MHz |" "$rx MHz"
+  done
+}
+
+current_channel() {
+     channel=$(cat /etc/repboz/tmp/channel.current)
+     tx=$(echo "$txstart + ($channel * $freqstep)" | bc -l); rx=$(echo "$rxstart + ($channel * $freqstep)" | bc -l)
+    echo ""
+    printf "Current channel | %02d | TX: %.4f MHz | RX: %.4f MHz\n" "$channel" "$tx" "$rx"; echo ""
+}
+
+set_channel_svxlink() {
+   kr_channel=$(grep '^KR_CHANNEL' /etc/svxlink/svxlink.conf | cut -d'=' -f2)
+     channel=$(echo $kr_channel)
+      set_channel -set $kr_channel
+}
+
+set_channel(){
+## Chedk if channel is a number
+  if [[ ! "$channel" =~ ^-?[0-9]+$ ]]
+   then
+    echo ""
+    echo "Invalid channel value"
+    echo ""
+      exit 1
+  fi
+
+## Check if channel is between 0 and 15
+  if [ "$channel" -lt 0 ] || [ "$channel" -gt 15 ]
+   then
+      available_channels
+    echo ""
+      exit 1
+  fi
+
+### Define the GPIO
+     GPIOS=("$a0gpio" "$a1gpio" "$a2gpio" "$a3gpio")
+  for i in "${!GPIOS[@]}"
+   do pin=${GPIOS[$i]}
+     value=$(((10#$channel >> i) & 1))
+
+## Set gpio pins to output
+      pinctrl set $pin op
+
+## Set the GPIO pins high or low
+  if [ "$value" -eq 1 ]
+   then 
+      pinctrl set $pin dh
+  else 
+      pinctrl set $pin dl
+  fi
+  done
+
+### Display results
+
+## A0
+  if [ "$(pinctrl lev $a0gpio)" = "1" ]
+   then 
+     A0=1
+     P1="$highstate"
+  else 
+     A0=0
+     P1="$lowstate"
+  fi
+
+##A1
+  if [ "$(pinctrl lev $a1gpio)" = "1" ]
+   then
+     A1=1
+     P2="$highstate"
+  else 
+     A1=0
+     P2="$lowstate"
+ fi
+
+##A2
+  if [ "$(pinctrl lev $a2gpio)" = "1" ]
+   then 
+     A2=1
+     P3="$highstate"
+  else 
+     A2=0
+     P3="$lowstate"
+  fi
+
+## A3
+  if [ "$(pinctrl lev $a3gpio)" = "1" ]
+   then 
+     A3=1
+     P4="$highstate"
+  else
+     A3=0
+     P4="$lowstate"
+  fi
+
+### Put the current channel + frequency in a var
+     freq=$(awk -v ch="$channel" \
+           -v freqstep="$freqstep" \
+           -v txstart="$txstart" \
+           -v rxstart="$rxstart" '
+    BEGIN {
+        # Calculate TX and RX frequencies
+        tx = txstart + (ch * freqstep)
+        rx = rxstart + (ch * freqstep)
+        printf "TX: %.4f MHz / RX: %.4f MHz\n", tx, rx
+    }')
+
+### Generate the state table
+    echo ""
+    echo " > Set the Key Radio to channel $channel, $freq"
+    echo ""
+    echo "   | Pin | Bit | HEX | GPIO | State |"
+    echo "   ----------------------------------"
+    echo "   | 1   | A0  | 1   | $a0gpio   | $P1 |"
+    echo "   | 2   | A1  | 2   | $a1gpio   | $P2 |"
+    echo "   | 4   | A2  | 4   | $a2gpio   | $P3 |"
+    echo "   | 4   | A3  | 8   | $a3gpio   | $P4 |"
+    echo ""
+    echo $channel > /etc/repboz/tmp/channel.current
+}
+
+##### Display help | Detect invalid CLI options
+  if [ "$1" != "-set" ] && [ "$1" != "-current" ] && [ "$1" != "-channels" ]
+   then
+    echo ""
+    echo "Key Radio channel selector by NL13716, v3.07f | April 12 2026"
+    echo ""
+    echo "krchannel: -channels     Shows the available channels"
+    echo "           -current      Shows the current channel"
+    echo "           -set <xx> <svxlink> <default>"
+    echo "                xx       Sets the transceiver to channel xx"
+    echo "                svxlink  Sets the transceiver to the channel specified in svxlink.conf (KR_CHNANNEL=XX in the KeyRadio section)"
+    echo "                default  Sets the transceiver to the default channel"
+    echo ""
+      exit 1
+  fi
+
+
+#### Read the CLI options
+
+## If -set svxlink
+  if [ "$1" = "-set" ] && [ "$2" = "svxlink" ]
+   then
+      set_channel_svxlink
+      exit 1 
+ fi
+
+## If -set default
+  if [ "$1" = "-set" ] && [ "$2" = "default" ]
+   then
+     channel=$defaultchannel
+      set_channel
+      exit 1
+  fi
+
+## If -set xx
+  if [ "$1" = "-set" ]
+   then
+     channel=$2
+      set_channel
+      exit 1
+  fi
+
+## If -channels
+  if [ "$1" = "-channels" ]
+   then
+      available_channels
+      current_channel
+      exit 1
+  fi
+
+## If -current
+  if [ "$1" = "-current" ]
+   then
+      current_channel
+      exit 1
+  fi
