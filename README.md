@@ -1,2 +1,2 @@
 # krchannel
-Channel selector for the Key Radio usingf a Raspberry Pi
+Channel selector for the Key Radio using a Raspberry Pi
