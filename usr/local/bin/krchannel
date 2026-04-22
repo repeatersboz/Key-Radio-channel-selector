@@ -2,195 +2,162 @@
 #include <fstream>
 #include <string>
 #include <vector>
-#include <iomanip>
-#include <sstream>
 #include <algorithm>
+#include <iomanip>
+#include <cmath>
+#include <sstream>
 
-/**
- * Key Radio channel selector
- * v3.37h | April 17 2026 by NL13716
- * for Stichting repeater Bergen op Zoom
- */
+using namespace std;
 
-struct Config {
-    int a0gpio = 21, a1gpio = 20, a2gpio = 16, a3gpio = 12, a4gpio = 25;
-    double txstart = 145.575, rxstart = 144.975, freqstep = 0.0125;
-    std::string lowstate = "LOW  ", highstate = "HIGH ";
-    int defaultchannel = 4, channels = 19;
-};
+int a0gpio = 21, a1gpio = 20, a2gpio = 16, a3gpio = 12, a4gpio = 25;
+double txstart = 145.575, rxstart = 144.975, freqstep = 0.0125;
+string lowstate = "LOW  ", highstate = "HIGH ";
+int defaultchannel = 4, channels = 19;
 
-void echo(std::string text = "") {
-    std::cout << text << std::endl;
-}
-
-std::string getConf(const std::string& key, const std::string& file) {
-    std::ifstream fs(file);
-    std::string line;
-    while (std::getline(fs, line)) {
-        if (line.find(key + "=") == 0) {
-            std::string val = line.substr(line.find('=') + 1);
-            val.erase(std::remove(val.begin(), val.end(), '\"'), val.end());
-            return val;
+string get_config_value(string key, string filename) {
+    ifstream file(filename);
+    string line;
+    if (file.is_open()) {
+        while (getline(file, line)) {
+            if (line.find(key + "=") == 0) {
+                string val = line.substr(line.find("=") + 1);
+                val.erase(remove(val.begin(), val.end(), '\"'), val.end());
+                val.erase(val.find_last_not_of(" \n\r\t") + 1);
+                return val;
+            }
         }
     }
     return "";
 }
 
-void loadConfig(Config& cfg) {
-    const std::string path = "/etc/keyradio/krchannel.conf";
-    std::ifstream f(path);
+void load_config() {
+    string conf = "/etc/keyradio/krchannel.conf";
+    ifstream f(conf);
     if (!f.good()) {
-        echo();
-        echo(" >> Using HARDCODED settings !!");
+        cout << endl << " >> Using HARDCODED settings !!" << endl;
         return;
     }
-
-    auto fetch = [&](std::string k) { return getConf(k, path); };
     try {
-        cfg.a0gpio = std::stoi(fetch("a0gpio"));
-        cfg.a1gpio = std::stoi(fetch("a1gpio"));
-        cfg.a2gpio = std::stoi(fetch("a2gpio"));
-        cfg.a3gpio = std::stoi(fetch("a3gpio"));
-        cfg.a4gpio = std::stoi(fetch("a4gpio"));
-        cfg.txstart = std::stod(fetch("txstart"));
-        cfg.rxstart = std::stod(fetch("rxstart"));
-        cfg.freqstep = std::stod(fetch("freqstep"));
-        cfg.lowstate = fetch("lowstate");
-        cfg.highstate = fetch("highstate");
-        cfg.defaultchannel = std::stoi(fetch("defaultchannel"));
-        cfg.channels = std::stoi(fetch("channels"));
+        string val;
+        if (!(val = get_config_value("a0gpio", conf)).empty()) a0gpio = stoi(val);
+        if (!(val = get_config_value("a1gpio", conf)).empty()) a1gpio = stoi(val);
+        if (!(val = get_config_value("a2gpio", conf)).empty()) a2gpio = stoi(val);
+        if (!(val = get_config_value("a3gpio", conf)).empty()) a3gpio = stoi(val);
+        if (!(val = get_config_value("a4gpio", conf)).empty()) a4gpio = stoi(val);
+        if (!(val = get_config_value("txstart", conf)).empty()) txstart = stod(val);
+        if (!(val = get_config_value("rxstart", conf)).empty()) rxstart = stod(val);
+        if (!(val = get_config_value("freqstep", conf)).empty()) freqstep = stod(val);
+        if (!(val = get_config_value("lowstate", conf)).empty()) lowstate = val;
+        if (!(val = get_config_value("highstate", conf)).empty()) highstate = val;
+        if (!(val = get_config_value("defaultchannel", conf)).empty()) defaultchannel = stoi(val);
+        if (!(val = get_config_value("channels", conf)).empty()) channels = stoi(val);
     } catch (...) {}
 }
 
-std::string calcFreq(int ch, double start, double step) {
-    std::ostringstream oss;
-    oss << std::fixed << std::setprecision(4) << (start + (ch * step));
-    return oss.str();
-}
-
-void available_channels(const Config& cfg) {
-    std::string current_info;
-    std::ifstream curr_file("/tmp/krchannel.current");
-    std::getline(curr_file, current_info);
-
-    echo(std::to_string(cfg.channels) + " Available channels: (0-" + std::to_string(cfg.channels - 1) + ")");
-    echo();
-
-    for (int i = 0; i < cfg.channels; ++i) {
-        std::string tx = calcFreq(i, cfg.txstart, cfg.freqstep);
-        std::string rx = calcFreq(i, cfg.rxstart, cfg.freqstep);
-        
-        std::ostringstream line;
-        line << "Channel " << std::setw(2) << std::setfill('0') << i 
-             << " | TX: " << tx << " MHz | RX: " << rx << " MHz";
-        
-        std::cout << line.str();
-        if (current_info.find("Channel " + (i < 10 ? "0" + std::to_string(i) : std::to_string(i))) != std::string::npos) {
-            std::cout << " < Current";
-        }
-        echo();
+void available_channels() {
+    string current_info;
+    ifstream current_file("/tmp/krchannel.current");
+    getline(current_file, current_info);
+    cout << channels << " Available channels: (0-" << (channels - 1) << ")" << endl << endl;
+    for (int i = 0; i < channels; ++i) {
+        double tx = txstart + (freqstep * i);
+        double rx = rxstart + (freqstep * i);
+        stringstream ss;
+        ss << fixed << setprecision(4);
+        ss << "Channel " << setfill('0') << setw(2) << i << " | TX: " << tx << " MHz | RX: " << rx << " MHz";
+        string line = ss.str();
+        if (line == current_info) cout << line << " < Current" << endl;
+        else cout << line << endl;
     }
 }
 
-void set_channel(int channel, const Config& cfg) {
-    if (channel < 0 || channel >= cfg.channels) {
-        echo("Invalid channel number / value");
-        echo();
-        available_channels(cfg);
-        echo();
+void set_channel(int channel) {
+    if (channel < 0 || channel >= channels) {
+        cout << "Invalid channel number / value" << endl << endl;
+        available_channels();
+        cout << endl;
         exit(1);
     }
 
-    int gpios[] = {cfg.a0gpio, cfg.a1gpio, cfg.a2gpio, cfg.a3gpio, cfg.a4gpio};
-    std::string P[5];
+    int gpios[] = {a0gpio, a1gpio, a2gpio, a3gpio, a4gpio};
+    string states[5];
 
     for (int i = 0; i < 5; ++i) {
         int bit = (channel >> i) & 1;
-        system(("pinctrl set " + std::to_string(gpios[i]) + " op").c_str());
+        system(("pinctrl set " + to_string(gpios[i]) + " op").c_str());
         if (bit == 1) {
-            system(("pinctrl set " + std::to_string(gpios[i]) + " dh").c_str());
-            P[i] = cfg.highstate;
+            system(("pinctrl set " + to_string(gpios[i]) + " dh").c_str());
+            states[i] = highstate;
         } else {
-            system(("pinctrl set " + std::to_string(gpios[i]) + " dl").c_str());
-            P[i] = cfg.lowstate;
+            system(("pinctrl set " + to_string(gpios[i]) + " dl").c_str());
+            states[i] = lowstate;
         }
     }
 
-    std::string txFreq = calcFreq(channel, cfg.txstart, cfg.freqstep);
-    std::string rxFreq = calcFreq(channel, cfg.rxstart, cfg.freqstep);
-    std::string freqStr = "TX: " + txFreq + " MHz | RX: " + rxFreq + " MHz";
+    double tx = txstart + (channel * freqstep);
+    double rx = rxstart + (channel * freqstep);
 
-    std::ofstream out("/tmp/krchannel.current");
-    out << "Channel " << std::setw(2) << std::setfill('0') << channel << " | " << freqStr << "\n";
+    ofstream out("/tmp/krchannel.current");
+    out << fixed << setprecision(4);
+    out << "Channel " << setfill('0') << setw(2) << channel << " | TX: " << tx << " MHz | RX: " << rx << " MHz";
     out.close();
 
-    echo(" > Set the Key Radio to channel " + std::to_string(channel) + ", " + freqStr);
-    echo();
-    echo("   | Pin | Bit | HEX | GPIO | State |");
-    echo("   ----------------------------------");
-    
-    for(int i=0; i<5; i++) {
-        // Formattering aangepast voor exacte uitlijning
-        std::cout << "   | " << (i+2) << "   | A" << i << "  | " 
-                  << std::setw(3) << std::right << (1 << i) << " | " 
-                  << std::setw(2) << std::left << gpios[i] << "   | " 
-                  << P[i] << " |" << std::endl;
+    cout << fixed << setprecision(4);
+    cout << " > Set the Key Radio to channel " << setfill('0') << setw(2) << channel;
+    cout << " | TX: " << tx << " MHz | RX: " << rx << " MHz" << endl << endl;
+
+    cout << "   | Pin | Bit | HEX | GPIO | State |" << endl;
+    cout << "   ----------------------------------" << endl;
+    int hex_vals[] = {1, 2, 4, 8, 16};
+    for(int i = 0; i < 5; i++) {
+        string s = states[i];
+        s.erase(remove(s.begin(), s.end(), ' '), s.end());
+
+        printf("   | %d   | A%d  |", i + 2, i);
+        
+        if (hex_vals[i] < 10) printf("  %d  |", hex_vals[i]);
+        else printf(" %d  |", hex_vals[i]);
+
+        printf(" %-4d |", gpios[i]);
+        printf(" %-6s|", s.c_str());
+        printf("\n");
     }
 }
 
 int main(int argc, char* argv[]) {
-    Config cfg;
-    loadConfig(cfg);
-
-    if (argc < 2 || (std::string(argv[1]) != "-set" && std::string(argv[1]) != "-current" && 
-                     std::string(argv[1]) != "-channels" && std::string(argv[1]) != "-config")) {
-        echo();
-        echo("Key Radio channel selector by NL13716, v3.37h | April 17 2026");
-        echo();
-        echo("krchannel: -channels      Shows the available channels");
-        echo();
-        echo("           -current       Shows the current channel");
-        echo();
-        echo("           -set <xx> <svxlink> <default>");
-        echo("                xx        Sets the transceiver to channel xx");
-        echo("                svxlink   Sets the transceiver to svxlink.conf setting");
-        echo("                default   Sets the transceiver to the default channel");
-        echo();
+    load_config();
+    if (argc < 2) {
+        cout << endl;
+        cout << "Key Radio channel selector by NL13716 (C++), v3.51d | April 22 2026" << endl << endl;
+        cout << "krchannel: -channels      Shows the available channels" << endl << endl;
+        cout << "           -current       Shows the current channel" << endl << endl;
+        cout << "           -set <xx> <svxlink> <default>" << endl << endl;
         return 1;
     }
 
-    std::string cmd = argv[1];
-
-    if (cmd == "-channels") {
-        echo();
-        available_channels(cfg);
-        echo();
-    } 
-    else if (cmd == "-current") {
-        echo();
-        std::ifstream f("/tmp/krchannel.current");
-        if(f) std::cout << f.rdbuf();
-        else echo("No channel set yet.");
-        echo();
-    } 
-    else if (cmd == "-set" && argc >= 3) {
-        std::string target = argv[2];
-        echo();
-        if (target == "svxlink") {
-            std::string svx = getConf("KR_CHANNEL", "/etc/svxlink/svxlink.conf");
-            if(!svx.empty()) set_channel(std::stoi(svx), cfg);
-            else echo("Error: KR_CHANNEL not found in svxlink.conf");
-        } else if (target == "default") {
-            set_channel(cfg.defaultchannel, cfg);
+    string arg1 = argv[1];
+    if (arg1 == "-channels") {
+        cout << endl;
+        available_channels();
+        cout << endl;
+    } else if (arg1 == "-current") {
+        cout << endl;
+        ifstream f("/tmp/krchannel.current");
+        string line;
+        if(getline(f, line)) cout << line << endl;
+        cout << endl;
+    } else if (arg1 == "-set" && argc >= 3) {
+        string arg2 = argv[2];
+        cout << endl;
+        if (arg2 == "svxlink") {
+            string svx = get_config_value("KR_CHANNEL", "/etc/svxlink/svxlink.conf");
+            if(!svx.empty()) set_channel(stoi(svx));
+        } else if (arg2 == "default") {
+            set_channel(defaultchannel);
         } else {
-            try {
-                set_channel(std::stoi(target), cfg);
-            } catch (...) {
-                echo("Error: Invalid channel format.");
-            }
+            set_channel(stoi(arg2));
         }
-        echo();
+        cout << endl;
     }
-
     return 0;
 }
